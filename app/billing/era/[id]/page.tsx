@@ -9,6 +9,7 @@ import { approveEraReconciliation } from "@/lib/era/approval-actions";
 import { createEraPostingPreview } from "@/lib/era/posting-actions";
 import { approveEraPostingBatch } from "@/lib/era/posting-approval-actions";
 import { postApprovedEraBatch } from "@/lib/era/posting-engine-actions";
+import { reversePostedEraBatch } from "@/lib/era/posting-reversal-actions";
 import { assignEraPayer } from "@/lib/era/payer-assignment-actions";
 
 export const dynamic = "force-dynamic";
@@ -336,6 +337,11 @@ export default async function EraImportDetailPage({
     include: {
       preparedBy: { select: { displayName: true } },
       approvedBy: { select: { displayName: true } },
+      reversal: {
+        include: {
+          reversedBy: { select: { displayName: true } },
+        },
+      },
       claims: {
         orderBy: { createdAt: "asc" },
         include: {
@@ -592,6 +598,22 @@ export default async function EraImportDetailPage({
       "Posting was blocked because an adjustment snapshot failed validation.",
     "era-posting-retry":
       "The batch changed during posting. No partial transaction should be retained. Refresh the page and review the batch again.",
+    "era-reversal-success":
+      "ERA posting batch successfully reversed. Compensating payment and allocation records were created, and the original records were preserved.",
+    "era-reversal-invalid":
+      "The reversal request is invalid. Check the reversal note and confirmation text.",
+    "era-reversal-not-found":
+      "The posting batch could not be found for this practice.",
+    "era-reversal-already-reversed":
+      "This posting batch has already been reversed. No duplicate reversal was created.",
+    "era-reversal-not-posted":
+      "Only a successfully POSTED batch can be reversed.",
+    "era-reversal-no-financial-records":
+      "Reversal blocked because no eligible financial records were found.",
+    "era-reversal-invalid-records":
+      "Reversal blocked because one or more original financial records failed validation. No reversal was completed.",
+    "era-reversal-retry":
+      "The batch changed during reversal. Refresh the page and review its current status before trying again.",
   };
 
   const readinessChecks = [
@@ -1375,6 +1397,105 @@ export default async function EraImportDetailPage({
               </div>
             )}
 
+            {postingBatch.status === "REVERSED" && postingBatch.reversal && (
+              <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold text-amber-950">
+                    Financial posting reversed
+                  </h3>
+                  <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
+                    REVERSED
+                  </span>
+                </div>
+
+                <p className="mt-2 text-sm text-amber-900">
+                  Reversed by{" "}
+                  {postingBatch.reversal.reversedBy?.displayName ?? "Administrator"}
+                  {" | "}
+                  {dateTime(postingBatch.reversal.createdAt)}
+                </p>
+
+                <p className="mt-3 text-sm font-medium text-amber-950">
+                  Reversal reason
+                </p>
+                <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-amber-900">
+                  {postingBatch.reversal.note}
+                </p>
+
+                <p className="mt-3 text-sm leading-6 text-amber-900">
+                  Compensating financial records were created. Original payment,
+                  allocation and audit records have been preserved.
+                </p>
+              </div>
+            )}
+
+            {postingBatch.status === "POSTED" &&
+              !postingBatch.reversal &&
+              user.role === "ADMIN" && (
+                <form
+                  action={reversePostedEraBatch}
+                  className="mt-6 rounded-lg border border-red-200 bg-red-50 p-5"
+                >
+                  <input
+                    type="hidden"
+                    name="batchId"
+                    value={postingBatch.id}
+                  />
+
+                  <h3 className="font-semibold text-red-950">
+                    Reverse posted ERA batch
+                  </h3>
+
+                  <p className="mt-2 text-sm leading-6 text-red-900">
+                    This action creates compensating negative payment and
+                    allocation records. It does not delete the original
+                    transactions. Review the batch and its financial records
+                    before proceeding.
+                  </p>
+
+                  <label
+                    htmlFor="era-reversal-note"
+                    className="mt-4 mb-1 block text-sm font-medium text-slate-800"
+                  >
+                    Reversal reason (minimum 10 characters)
+                  </label>
+                  <textarea
+                    id="era-reversal-note"
+                    name="reversalNote"
+                    required
+                    minLength={10}
+                    maxLength={2000}
+                    rows={4}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder="Explain why this posted ERA batch must be reversed."
+                  />
+
+                  <label
+                    htmlFor="era-reversal-confirmation"
+                    className="mt-4 mb-1 block text-sm font-medium text-slate-800"
+                  >
+                    Type REVERSE to confirm
+                  </label>
+                  <input
+                    id="era-reversal-confirmation"
+                    name="confirmation"
+                    type="text"
+                    required
+                    pattern="REVERSE"
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder="REVERSE"
+                  />
+
+                  <button
+                    type="submit"
+                    className="mt-5 rounded-lg bg-red-700 px-6 py-3 text-sm font-semibold text-white hover:bg-red-800"
+                  >
+                    Reverse posted ERA batch
+                  </button>
+                </form>
+              )}
+
             {postingBatch.blockingNotes && (
               <div className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4">
                 <h3 className="font-semibold text-red-900">Posting blockers</h3>
@@ -1424,6 +1545,13 @@ export default async function EraImportDetailPage({
                   {postingAudit?.actor?.displayName
                     ? ` by ${postingAudit.actor.displayName}`
                     : ""}. The batch created the approved insurance payment and allocation. No contractual adjustment was created for this batch.
+                </>
+              ) : postingBatch.status === "REVERSED" ? (
+                <>
+                  Original posting completed {dateTime(postingBatch.postedAt)} and was subsequently reversed{" "}
+                  {postingBatch.reversal
+                    ? dateTime(postingBatch.reversal.createdAt)
+                    : ""}. Original financial records remain preserved alongside the compensating reversal records.
                 </>
               ) : (
                 <>
