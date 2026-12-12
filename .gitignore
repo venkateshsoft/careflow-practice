@@ -1,14 +1,27 @@
-node_modules
-.next
-out
-dist
-coverage
-playwright-report
-test-results
+node_modules/
+.next/
+out/
+dist/
+coverage/
+playwright-report/
+test-results/
+.vercel/
+.turbo/
+.DS_Store
 .env
 .env.*
 !.env.example
 *.log
-.DS_Store
-.vercel
-.turbo
+.npm-cache/
+tsconfig.tsbuildinfo
+
+# Official ICD-10 source files (download separately)
+/data/icd10/
+
+# Local Prisma schema backups
+prisma/schema.before-icd10.prisma
+prisma/schema.prisma.backup-before-payments
+
+# Local security audit artifacts
+audit-reports/
+reconciliation-report.md

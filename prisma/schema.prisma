@@ -1,0 +1,1101 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  ADMIN
+  PROVIDER
+  CLINICAL_STAFF
+  RECEPTIONIST
+  BILLING
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+}
+
+enum EncounterStatus {
+  DRAFT
+  IN_PROGRESS
+  SIGNED
+}
+
+enum ChargeStatus {
+  DRAFT
+  POSTED
+  VOIDED
+}
+
+enum AdjustmentType {
+  CREDIT
+  DEBIT
+}
+
+enum AdjustmentStatus {
+  DRAFT
+  POSTED
+  VOIDED
+}
+
+enum PaymentSource {
+  PATIENT
+  INSURANCE
+  OTHER
+}
+
+enum PaymentMethod {
+  CASH
+  CHECK
+  CARD
+  EFT
+  OTHER
+}
+
+enum PaymentStatus {
+  DRAFT
+  POSTED
+  VOIDED
+}
+
+enum InsuranceClaimStatus {
+  DRAFT
+  SUBMITTED
+  PARTIALLY_ADJUDICATED
+  ADJUDICATED
+  VOIDED
+}
+
+enum EraImportStatus {
+  RECEIVED
+  VALIDATION_FAILED
+  VALIDATED
+  RECONCILIATION_READY
+  RECONCILED
+  POSTED
+  VOIDED
+}
+
+enum EraMatchStatus {
+  UNMATCHED
+  PARTIALLY_MATCHED
+  MATCHED
+  EXCEPTION
+  RECONCILED
+}
+
+enum EraExceptionSeverity {
+  INFO
+  WARNING
+  ERROR
+}
+
+enum EraExceptionStatus {
+  OPEN
+  RESOLVED
+  IGNORED
+}
+
+enum EraPostingBatchStatus {
+  PREVIEW
+  BLOCKED
+  READY_FOR_REVIEW
+  APPROVED
+  POSTED
+  REVERSED
+}
+
+enum EraAdjustmentTreatment {
+  PATIENT_RESPONSIBILITY
+  CONTRACTUAL_CREDIT
+  CONTRACTUAL_DEBIT
+  REVIEW_REQUIRED
+  INFORMATIONAL
+}
+
+model Practice {
+  id        String   @id @default(cuid())
+  name      String
+  timezone  String   @default("America/New_York")
+  createdAt DateTime @default(now())
+  adminBootstrapUsedAt DateTime?
+
+  users              User[]
+  providers          Provider[]
+  patients           Patient[]
+  appointments       Appointment[]
+  encounters         ClinicalEncounter[]
+  auditEvents        AuditEvent[]
+  encounterDiagnoses EncounterDiagnosis[]
+
+  feeSchedules FeeSchedule[]
+  charges      Charge[]
+  adjustments  ChargeAdjustment[]
+  payments     Payment[]
+
+  insurancePayers       InsurancePayer[]
+  insuranceClaims       InsuranceClaim[]
+  eraImports            EraImport[]
+  eraExceptions         EraException[]
+  eraPostingBatches     EraPostingBatch[]
+  eraAdjustmentMappings EraAdjustmentMapping[]
+  eraPostingReversals   EraPostingReversal[]
+}
+
+model User {
+  id          String   @id @default(cuid())
+  email       String   @unique
+  displayName String
+  role        Role
+  active      Boolean  @default(true)
+  practiceId  String
+  providerId  String?
+  passwordHash String?  @db.VarChar(255)
+  mustChangePassword Boolean @default(false)
+  passwordExpiresAt DateTime?
+  createdAt   DateTime @default(now())
+
+  practice          Practice             @relation(fields: [practiceId], references: [id])
+  provider          Provider?            @relation(fields: [providerId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  sessions          Session[]
+  auditEvents       AuditEvent[]
+  createdEncounters ClinicalEncounter[]  @relation("EncounterAuthor")
+  authoredDiagnoses EncounterDiagnosis[] @relation("DiagnosisAuthor")
+
+  createdCharges  Charge[] @relation("ChargeCreator")
+  reviewedCharges Charge[] @relation("ChargeReviewer")
+  postedCharges   Charge[] @relation("ChargePoster")
+  voidedCharges   Charge[] @relation("ChargeVoider")
+
+  createdAdjustments  ChargeAdjustment[] @relation("AdjustmentCreator")
+  reviewedAdjustments ChargeAdjustment[] @relation("AdjustmentReviewer")
+  postedAdjustments   ChargeAdjustment[] @relation("AdjustmentPoster")
+
+  createdPayments  Payment[] @relation("PaymentCreator")
+  reviewedPayments Payment[] @relation("PaymentReviewer")
+  postedPayments   Payment[] @relation("PaymentPoster")
+
+  importedEraFiles      EraImport[]    @relation("EraImporter")
+  resolvedEraExceptions EraException[] @relation("EraExceptionResolver")
+
+  preparedEraPostingBatches   EraPostingBatch[]    @relation("EraPostingPreparer")
+  approvedEraPostingBatches   EraPostingBatch[]    @relation("EraPostingApprover")
+  postedEraPostingBatches     EraPostingBatch[]    @relation("EraPostingPoster")
+  reversedEraPostingBatches   EraPostingBatch[]    @relation("EraPostingReverser")
+  reversedEraPostingReversals EraPostingReversal[] @relation("EraPostingReversalActor")
+
+  @@unique([id, practiceId])
+  @@index([providerId, practiceId])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique @db.VarChar(64)
+  authVersion Int     @default(0)
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model LoginThrottle {
+  keyHash        String   @id @db.VarChar(64)
+  failures       Int      @default(0)
+  windowStartedAt DateTime @default(now())
+  blockedUntil   DateTime?
+  expiresAt      DateTime
+
+  @@index([expiresAt])
+}
+
+model Provider {
+  id          String  @id @default(cuid())
+  displayName String
+  specialty   String
+  credential  String
+  active      Boolean @default(true)
+  practiceId  String
+
+  practice     Practice            @relation(fields: [practiceId], references: [id])
+  users        User[]
+  appointments Appointment[]
+  encounters   ClinicalEncounter[]
+  charges      Charge[]
+
+  @@unique([id, practiceId])
+}
+
+model Patient {
+  id          String   @id @default(cuid())
+  mrn         String   @unique
+  firstName   String
+  lastName    String
+  dateOfBirth DateTime
+  phone       String
+  status      String   @default("ACTIVE")
+  practiceId  String
+  createdAt   DateTime @default(now())
+
+  practice     Practice            @relation(fields: [practiceId], references: [id])
+  appointments Appointment[]
+  encounters   ClinicalEncounter[]
+  charges      Charge[]
+  adjustments  ChargeAdjustment[]
+  payments     Payment[]
+
+  insuranceClaims  InsuranceClaim[]
+  eraClaims        EraClaim[]
+  eraPostingClaims EraPostingClaim[]
+
+  @@unique([id, practiceId])
+  @@index([practiceId, lastName, firstName])
+}
+
+model Appointment {
+  id          String            @id @default(cuid())
+  startsAt    DateTime
+  durationMin Int               @default(30)
+  visitType   String
+  status      AppointmentStatus @default(SCHEDULED)
+  patientId   String
+  providerId  String
+  practiceId  String
+  createdAt   DateTime          @default(now())
+
+  patient  Patient  @relation(fields: [patientId, practiceId], references: [id, practiceId])
+  provider Provider @relation(fields: [providerId, practiceId], references: [id, practiceId])
+  practice Practice @relation(fields: [practiceId], references: [id])
+
+  encounter ClinicalEncounter?
+
+  @@unique([id, practiceId, patientId, providerId])
+  @@index([practiceId, startsAt])
+}
+
+model ClinicalEncounter {
+  id            String          @id @default(cuid())
+  appointmentId String          @unique
+  patientId     String
+  providerId    String
+  practiceId    String
+  authorId      String?
+  status        EncounterStatus @default(DRAFT)
+
+  chiefComplaint          String? @db.Text
+  historyOfPresentIllness String? @db.Text
+  reviewOfSystems         String? @db.Text
+  physicalExam            String? @db.Text
+  assessment              String? @db.Text
+  diagnosis               String? @db.Text
+  plan                    String? @db.Text
+
+  vitals Json?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  signedAt  DateTime?
+
+  appointment Appointment @relation(fields: [appointmentId, practiceId, patientId, providerId], references: [id, practiceId, patientId, providerId])
+  patient     Patient     @relation(fields: [patientId, practiceId], references: [id, practiceId])
+  provider    Provider    @relation(fields: [providerId, practiceId], references: [id, practiceId])
+  practice    Practice    @relation(fields: [practiceId], references: [id])
+  author      User?       @relation("EncounterAuthor", fields: [authorId], references: [id])
+
+  diagnoses EncounterDiagnosis[]
+  charge    Charge?
+
+  @@unique([appointmentId, practiceId, patientId, providerId])
+  @@unique([id, practiceId, patientId, providerId])
+  @@index([practiceId, status])
+  @@index([patientId, createdAt])
+  @@index([providerId, createdAt])
+}
+
+model DiagnosisCode {
+  id           String    @id @default(cuid())
+  code         String
+  description  String    @db.Text
+  fiscalYear   Int
+  billable     Boolean   @default(false)
+  validFrom    DateTime
+  validThrough DateTime?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+
+  encounterDiagnoses EncounterDiagnosis[]
+
+  @@unique([code, fiscalYear])
+  @@index([fiscalYear, code])
+  @@index([fiscalYear, description])
+}
+
+model EncounterDiagnosis {
+  id              String   @id @default(cuid())
+  encounterId     String
+  diagnosisCodeId String
+  sequence        Int
+  practiceId      String
+  addedById       String?
+  createdAt       DateTime @default(now())
+
+  encounter     ClinicalEncounter @relation(fields: [encounterId], references: [id])
+  diagnosisCode DiagnosisCode     @relation(fields: [diagnosisCodeId], references: [id])
+  practice      Practice          @relation(fields: [practiceId], references: [id])
+  addedBy       User?             @relation("DiagnosisAuthor", fields: [addedById], references: [id])
+
+  @@unique([encounterId, diagnosisCodeId])
+  @@unique([encounterId, sequence])
+  @@index([practiceId, encounterId])
+  @@index([diagnosisCodeId])
+}
+
+model AuditEvent {
+  id         String   @id @default(cuid())
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  actorId    String?
+  practiceId String
+
+  actor    User?    @relation(fields: [actorId], references: [id])
+  practice Practice @relation(fields: [practiceId], references: [id])
+
+  @@index([practiceId, createdAt])
+}
+
+model ProcedureCode {
+  id               String   @id @default(cuid())
+  code             String   @unique
+  description      String   @db.Text
+  category         String
+  visitTypeMapping String?  @unique
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  feeScheduleItems FeeScheduleItem[]
+  chargeLines      ChargeLine[]
+
+  @@index([isActive, category])
+}
+
+model FeeSchedule {
+  id               String    @id @default(cuid())
+  name             String
+  currency         String    @default("USD") @db.VarChar(3)
+  effectiveFrom    DateTime
+  effectiveThrough DateTime?
+  isActive         Boolean   @default(true)
+
+  practiceId String
+  practice   Practice @relation(fields: [practiceId], references: [id])
+
+  items   FeeScheduleItem[]
+  charges Charge[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, practiceId])
+  @@index([practiceId, isActive])
+  @@index([practiceId, effectiveFrom, effectiveThrough])
+}
+
+model FeeScheduleItem {
+  id              String   @id @default(cuid())
+  feeScheduleId   String
+  procedureCodeId String
+  unitPrice       Decimal  @db.Decimal(12, 2)
+  createdAt       DateTime @default(now())
+
+  feeSchedule   FeeSchedule   @relation(fields: [feeScheduleId], references: [id])
+  procedureCode ProcedureCode @relation(fields: [procedureCodeId], references: [id])
+
+  chargeLines ChargeLine[]
+
+  @@unique([feeScheduleId, procedureCodeId])
+  @@index([procedureCodeId])
+}
+
+model Charge {
+  id            String  @id @default(cuid())
+  encounterId   String  @unique
+  patientId     String
+  providerId    String
+  practiceId    String
+  feeScheduleId String?
+
+  status      ChargeStatus @default(DRAFT)
+  currency    String       @default("USD") @db.VarChar(3)
+  subtotal    Decimal      @db.Decimal(12, 2)
+  totalAmount Decimal      @db.Decimal(12, 2)
+
+  createdById  String
+  reviewedById String?
+  postedById   String?
+  voidedById   String?
+
+  generatedAt DateTime  @default(now())
+  reviewedAt  DateTime?
+  postedAt    DateTime?
+  voidedAt    DateTime?
+
+  notes String? @db.Text
+
+  encounter   ClinicalEncounter @relation(fields: [encounterId, practiceId, patientId, providerId], references: [id, practiceId, patientId, providerId], onDelete: Restrict)
+  patient     Patient           @relation(fields: [patientId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  provider    Provider          @relation(fields: [providerId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  practice    Practice          @relation(fields: [practiceId], references: [id])
+  feeSchedule FeeSchedule?      @relation(fields: [feeScheduleId, practiceId], references: [id, practiceId], onDelete: SetNull)
+
+  createdBy  User  @relation("ChargeCreator", fields: [createdById, practiceId], references: [id, practiceId], onDelete: Restrict)
+  reviewedBy User? @relation("ChargeReviewer", fields: [reviewedById, practiceId], references: [id, practiceId], onDelete: SetNull)
+  postedBy   User? @relation("ChargePoster", fields: [postedById, practiceId], references: [id, practiceId], onDelete: SetNull)
+  voidedBy   User? @relation("ChargeVoider", fields: [voidedById, practiceId], references: [id, practiceId], onDelete: SetNull)
+
+  lines               ChargeLine[]
+  insuranceClaimLines InsuranceClaimLine[]
+  adjustments         ChargeAdjustment[]
+  paymentAllocations  PaymentAllocation[]
+  eraPostingItems     EraPostingItem[]
+  eraServiceLines     EraServiceLine[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([encounterId, practiceId, patientId, providerId])
+  @@unique([id, practiceId, patientId, currency])
+  @@unique([id, practiceId, patientId])
+  @@index([practiceId, status, generatedAt])
+  @@index([patientId, generatedAt])
+  @@index([providerId, generatedAt])
+}
+
+model ChargeLine {
+  id                String  @id @default(cuid())
+  chargeId          String
+  procedureCodeId   String
+  feeScheduleItemId String?
+
+  sequence            Int
+  codeSnapshot        String
+  descriptionSnapshot String @db.Text
+
+  units     Int     @default(1)
+  unitPrice Decimal @db.Decimal(12, 2)
+  lineTotal Decimal @db.Decimal(12, 2)
+
+  charge          Charge           @relation(fields: [chargeId], references: [id])
+  procedureCode   ProcedureCode    @relation(fields: [procedureCodeId], references: [id])
+  feeScheduleItem FeeScheduleItem? @relation(fields: [feeScheduleItemId], references: [id])
+
+  insuranceClaimLines InsuranceClaimLine[]
+  eraServiceLines     EraServiceLine[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([chargeId, sequence])
+  @@unique([id, chargeId])
+  @@index([procedureCodeId])
+}
+
+model ChargeAdjustment {
+  id         String @id @default(cuid())
+  chargeId   String
+  practiceId String
+  patientId  String
+
+  type   AdjustmentType
+  status AdjustmentStatus @default(DRAFT)
+
+  amount Decimal @db.Decimal(12, 2)
+  reason String  @db.Text
+  notes  String? @db.Text
+
+  createdById  String
+  reviewedById String?
+  postedById   String?
+
+  createdAt  DateTime  @default(now())
+  reviewedAt DateTime?
+  postedAt   DateTime?
+  voidedAt   DateTime?
+
+  charge   Charge   @relation(fields: [chargeId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  practice Practice @relation(fields: [practiceId], references: [id])
+  patient  Patient  @relation(fields: [patientId, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  createdBy  User  @relation("AdjustmentCreator", fields: [createdById], references: [id])
+  reviewedBy User? @relation("AdjustmentReviewer", fields: [reviewedById], references: [id])
+  postedBy   User? @relation("AdjustmentPoster", fields: [postedById], references: [id])
+
+  eraPostingItem   EraPostingItem? @relation("EraPostingItemAdjustments", fields: [eraPostingItemId, chargeId, practiceId, patientId], references: [id, chargeId, practiceId, patientId], onDelete: Restrict)
+  eraPostingItemId String?
+
+  reversalOfAdjustmentId String?           @unique
+  reversalOfAdjustment   ChargeAdjustment? @relation("ChargeAdjustmentReversal", fields: [reversalOfAdjustmentId], references: [id], onDelete: Restrict)
+  reversalAdjustment     ChargeAdjustment? @relation("ChargeAdjustmentReversal")
+
+  eraPostingReversalId String?
+  eraPostingReversal   EraPostingReversal? @relation("EraPostingReversalAdjustments", fields: [eraPostingReversalId, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  @@index([practiceId, status, createdAt])
+  @@index([chargeId, createdAt])
+  @@index([patientId, createdAt])
+}
+
+model Payment {
+  id         String @id @default(cuid())
+  practiceId String
+  patientId  String
+
+  source PaymentSource
+  method PaymentMethod
+  status PaymentStatus @default(DRAFT)
+
+  amount   Decimal @db.Decimal(12, 2)
+  currency String  @default("USD") @db.VarChar(3)
+
+  referenceNumber String?
+  receivedAt      DateTime
+  notes           String?  @db.Text
+
+  createdById  String
+  reviewedById String?
+  postedById   String?
+
+  createdAt  DateTime  @default(now())
+  reviewedAt DateTime?
+  postedAt   DateTime?
+  voidedAt   DateTime?
+
+  practice Practice @relation(fields: [practiceId], references: [id])
+  patient  Patient  @relation(fields: [patientId, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  createdBy  User  @relation("PaymentCreator", fields: [createdById, practiceId], references: [id, practiceId], onDelete: Restrict)
+  reviewedBy User? @relation("PaymentReviewer", fields: [reviewedById, practiceId], references: [id, practiceId], onDelete: SetNull)
+  postedBy   User? @relation("PaymentPoster", fields: [postedById, practiceId], references: [id, practiceId], onDelete: SetNull)
+
+  allocations     PaymentAllocation[]
+  eraPostingClaim EraPostingClaim?
+
+  reversalOfPaymentId String?  @unique
+  reversalOfPayment   Payment? @relation("PaymentReversal", fields: [reversalOfPaymentId], references: [id], onDelete: Restrict)
+  reversalPayment     Payment? @relation("PaymentReversal")
+
+  eraPostingReversalId String?
+  eraPostingReversal   EraPostingReversal? @relation("EraPostingReversalPayments", fields: [eraPostingReversalId, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  @@unique([id, practiceId, patientId, currency])
+  @@index([practiceId, status, receivedAt])
+  @@index([patientId, receivedAt])
+  @@index([referenceNumber])
+}
+
+model PaymentAllocation {
+  id         String @id @default(cuid())
+  paymentId  String
+  chargeId   String
+  practiceId String
+  patientId  String
+  currency   String @db.VarChar(3)
+
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  payment        Payment         @relation(fields: [paymentId, practiceId, patientId, currency], references: [id, practiceId, patientId, currency])
+  charge         Charge          @relation(fields: [chargeId, practiceId, patientId, currency], references: [id, practiceId, patientId, currency])
+  eraPostingItem EraPostingItem?
+
+  reversalOfAllocationId String?            @unique
+  reversalOfAllocation   PaymentAllocation? @relation("PaymentAllocationReversal", fields: [reversalOfAllocationId, practiceId, patientId, chargeId, currency], references: [id, practiceId, patientId, chargeId, currency], onDelete: Restrict)
+  reversalAllocation     PaymentAllocation? @relation("PaymentAllocationReversal")
+
+  eraPostingReversalId String?
+  eraPostingReversal   EraPostingReversal? @relation("EraPostingReversalAllocations", fields: [eraPostingReversalId, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  @@unique([paymentId, chargeId])
+  @@unique([id, practiceId, patientId, chargeId, currency])
+  @@unique([reversalOfAllocationId, practiceId, patientId, chargeId, currency])
+  @@index([chargeId, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// Insurance payer and internal claim records
+// These records support synthetic claim matching. They do not submit 837 claims.
+// -----------------------------------------------------------------------------
+
+model InsurancePayer {
+  id         String   @id @default(cuid())
+  practiceId String
+  payerCode  String
+  name       String
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  practice   Practice         @relation(fields: [practiceId], references: [id])
+  claims     InsuranceClaim[]
+  eraImports EraImport[]
+
+  @@unique([practiceId, payerCode])
+  @@unique([id, practiceId])
+  @@index([practiceId, active, name])
+}
+
+model InsuranceClaim {
+  id                      String               @id @default(cuid())
+  practiceId              String
+  patientId               String
+  payerId                 String
+  patientControlNumber    String
+  payerClaimControlNumber String?
+  status                  InsuranceClaimStatus @default(DRAFT)
+  totalBilled             Decimal              @db.Decimal(12, 2)
+  currency                String               @default("USD") @db.VarChar(3)
+  submittedAt             DateTime?
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  practice Practice       @relation(fields: [practiceId], references: [id])
+  patient  Patient        @relation(fields: [patientId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  payer    InsurancePayer @relation(fields: [payerId, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  lines            InsuranceClaimLine[]
+  eraClaims        EraClaim[]
+  eraPostingClaims EraPostingClaim[]
+
+  @@unique([practiceId, patientControlNumber])
+  @@unique([id, practiceId, patientId])
+  @@index([practiceId, status, createdAt])
+  @@index([patientId, createdAt])
+  @@index([payerId, payerClaimControlNumber])
+}
+
+model InsuranceClaimLine {
+  id                 String    @id @default(cuid())
+  claimId            String
+  chargeLineId       String
+  chargeId           String
+  practiceId         String
+  patientId          String
+  submittedAmount    Decimal   @db.Decimal(12, 2)
+  units              Decimal?  @db.Decimal(10, 3)
+  serviceDateFrom    DateTime?
+  serviceDateThrough DateTime?
+  createdAt          DateTime  @default(now())
+
+  claim      InsuranceClaim @relation(fields: [claimId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  charge     Charge         @relation(fields: [chargeId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  chargeLine ChargeLine     @relation(fields: [chargeLineId, chargeId], references: [id, chargeId], onDelete: Restrict)
+
+  eraServiceLines EraServiceLine[]
+
+  @@unique([claimId, chargeLineId])
+  @@unique([id, practiceId, patientId])
+  @@index([chargeId, practiceId, patientId])
+  @@index([chargeLineId])
+}
+
+// -----------------------------------------------------------------------------
+// 835 remittance import and reconciliation staging
+// Raw source values are retained separately from posted financial transactions.
+// -----------------------------------------------------------------------------
+
+model EraImport {
+  id         String          @id @default(cuid())
+  practiceId String
+  payerId    String?
+  status     EraImportStatus @default(RECEIVED)
+
+  fileName      String
+  fileHash      String
+  rawContent    String  @db.Text
+  parserVersion String?
+
+  interchangeControlNumber String?
+  groupControlNumber       String?
+  transactionControlNumber String?
+
+  senderId   String?
+  receiverId String?
+
+  paymentAmount        Decimal?  @db.Decimal(12, 2)
+  paymentMethodCode    String?
+  paymentEffectiveDate DateTime?
+  traceNumber          String?
+  currency             String    @default("USD") @db.VarChar(3)
+
+  importedById String
+  receivedAt   DateTime  @default(now())
+  validatedAt  DateTime?
+  reconciledAt DateTime?
+  postedAt     DateTime?
+  notes        String?   @db.Text
+
+  practice   Practice        @relation(fields: [practiceId], references: [id])
+  payer      InsurancePayer? @relation(fields: [payerId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  importedBy User            @relation("EraImporter", fields: [importedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  claims              EraClaim[]
+  providerAdjustments EraProviderAdjustment[]
+  exceptions          EraException[]
+  postingBatch        EraPostingBatch?
+
+  @@unique([practiceId, fileHash])
+  @@unique([id, practiceId])
+  @@unique([id, practiceId, currency])
+  @@index([practiceId, status, receivedAt])
+  @@index([practiceId, traceNumber])
+  @@index([interchangeControlNumber, groupControlNumber, transactionControlNumber])
+}
+
+model EraClaim {
+  id               String  @id @default(cuid())
+  eraImportId      String
+  practiceId       String
+  patientId        String?
+  insuranceClaimId String?
+
+  patientControlNumber    String
+  payerClaimControlNumber String?
+  claimStatusCode         String
+  claimFilingIndicator    String?
+
+  totalChargeAmount           Decimal @db.Decimal(12, 2)
+  paymentAmount               Decimal @db.Decimal(12, 2)
+  patientResponsibilityAmount Decimal @default(0) @db.Decimal(12, 2)
+
+  claimReceivedDate     DateTime?
+  claimStatementFrom    DateTime?
+  claimStatementThrough DateTime?
+
+  matchStatus EraMatchStatus @default(UNMATCHED)
+  matchedAt   DateTime?
+  notes       String?        @db.Text
+
+  eraImport      EraImport       @relation(fields: [eraImportId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  patient        Patient?        @relation(fields: [patientId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  insuranceClaim InsuranceClaim? @relation(fields: [insuranceClaimId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+
+  serviceLines EraServiceLine[]
+  adjustments  EraAdjustment[]
+  exceptions   EraException[]
+  postingClaim EraPostingClaim?
+
+  @@unique([id, practiceId])
+  @@unique([id, eraImportId, practiceId])
+  @@index([eraImportId, matchStatus])
+  @@index([patientControlNumber])
+  @@index([payerClaimControlNumber])
+  @@index([insuranceClaimId])
+}
+
+model EraServiceLine {
+  id          String  @id @default(cuid())
+  eraClaimId  String
+  eraImportId String
+  practiceId  String
+  patientId   String?
+  chargeId    String?
+
+  insuranceClaimLineId String?
+  chargeLineId         String?
+
+  procedureIdentifierQualifier String?
+  procedureCode                String?
+  modifiers                    String[] @default([])
+  revenueCode                  String?
+
+  lineChargeAmount  Decimal  @db.Decimal(12, 2)
+  linePaymentAmount Decimal  @db.Decimal(12, 2)
+  unitsPaid         Decimal? @db.Decimal(10, 3)
+
+  serviceDateFrom    DateTime?
+  serviceDateThrough DateTime?
+
+  serviceLineControlNumber String?
+  adjudicationDate         DateTime?
+
+  matchStatus EraMatchStatus @default(UNMATCHED)
+  matchedAt   DateTime?
+
+  eraClaim           EraClaim            @relation(fields: [eraClaimId, eraImportId, practiceId], references: [id, eraImportId, practiceId], onDelete: Restrict)
+  insuranceClaimLine InsuranceClaimLine? @relation(fields: [insuranceClaimLineId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  chargeLine         ChargeLine?         @relation(fields: [chargeLineId, chargeId], references: [id, chargeId], onDelete: Restrict)
+  charge             Charge?             @relation(fields: [chargeId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+
+  adjustments   EraAdjustment[]
+  exceptions    EraException[]
+  postingItem   EraPostingItem? @relation(fields: [postingItemId, practiceId, chargeId, patientId], references: [id, practiceId, chargeId, patientId], onDelete: Restrict)
+  postingItemId String?
+
+  @@unique([id, eraClaimId, practiceId])
+  @@unique([id, eraImportId, practiceId])
+  @@unique([id, eraClaimId, eraImportId, practiceId])
+  @@index([eraClaimId, matchStatus])
+  @@index([procedureCode])
+  @@index([chargeLineId])
+  @@index([chargeId, practiceId, patientId])
+}
+
+model EraAdjustment {
+  id String @id @default(cuid())
+
+  eraClaimId       String
+  practiceId       String
+  eraServiceLineId String?
+
+  adjustmentSequence Int
+  groupCode          String
+  reasonCode         String
+  amount             Decimal  @db.Decimal(12, 2)
+  quantity           Decimal? @db.Decimal(12, 3)
+
+  eraClaim       EraClaim        @relation(fields: [eraClaimId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  eraServiceLine EraServiceLine? @relation(fields: [eraServiceLineId, eraClaimId, practiceId], references: [id, eraClaimId, practiceId], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([eraClaimId, adjustmentSequence])
+  @@index([eraClaimId, groupCode, reasonCode])
+  @@index([eraServiceLineId])
+  @@index([practiceId])
+}
+
+model EraProviderAdjustment {
+  id String @id @default(cuid())
+
+  eraImportId        String
+  adjustmentSequence Int
+
+  providerIdentifierQualifier String?
+  providerIdentifier          String?
+  fiscalPeriodDate            DateTime?
+  reasonCode                  String
+  referenceId                 String?
+  amount                      Decimal   @db.Decimal(12, 2)
+
+  eraImport EraImport @relation(fields: [eraImportId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([eraImportId, adjustmentSequence])
+  @@index([eraImportId, reasonCode])
+}
+
+model EraException {
+  id String @id @default(cuid())
+
+  practiceId       String
+  eraImportId      String
+  eraClaimId       String?
+  eraServiceLineId String?
+
+  category String
+  code     String?
+  message  String  @db.Text
+
+  severity EraExceptionSeverity @default(WARNING)
+  status   EraExceptionStatus   @default(OPEN)
+
+  resolutionNote String?   @db.Text
+  resolvedById   String?
+  resolvedAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  practice       Practice        @relation(fields: [practiceId], references: [id])
+  eraImport      EraImport       @relation(fields: [eraImportId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  eraClaim       EraClaim?       @relation(fields: [eraClaimId, eraImportId, practiceId], references: [id, eraImportId, practiceId], onDelete: Restrict)
+  eraServiceLine EraServiceLine? @relation(fields: [eraServiceLineId, eraClaimId, eraImportId, practiceId], references: [id, eraClaimId, eraImportId, practiceId], onDelete: Restrict)
+  resolvedBy     User?           @relation("EraExceptionResolver", fields: [resolvedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  @@index([practiceId, status, severity, createdAt])
+  @@index([eraImportId, status])
+  @@index([eraClaimId])
+  @@index([eraServiceLineId])
+}
+
+// -----------------------------------------------------------------------------
+// ERA payment posting foundation
+// These models stage and audit posting. They do not themselves post financials.
+// -----------------------------------------------------------------------------
+
+model EraPostingBatch {
+  id          String @id @default(cuid())
+  practiceId  String
+  eraImportId String @unique
+
+  status   EraPostingBatchStatus @default(PREVIEW)
+  currency String                @default("USD") @db.VarChar(3)
+
+  totalInsurancePayment       Decimal @default(0) @db.Decimal(12, 2)
+  totalPatientResponsibility  Decimal @default(0) @db.Decimal(12, 2)
+  totalContractualAdjustments Decimal @default(0) @db.Decimal(12, 2)
+
+  preparedById String
+  approvedById String?
+  postedById   String?
+  reversedById String?
+
+  preparedAt DateTime  @default(now())
+  approvedAt DateTime?
+  postedAt   DateTime?
+  reversedAt DateTime?
+
+  reviewNote    String? @db.Text
+  reversalNote  String? @db.Text
+  blockingNotes String? @db.Text
+
+  practice  Practice  @relation(fields: [practiceId], references: [id])
+  eraImport EraImport @relation(fields: [eraImportId, practiceId, currency], references: [id, practiceId, currency], onDelete: Restrict)
+
+  preparedBy User  @relation("EraPostingPreparer", fields: [preparedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+  approvedBy User? @relation("EraPostingApprover", fields: [approvedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+  postedBy   User? @relation("EraPostingPoster", fields: [postedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+  reversedBy User? @relation("EraPostingReverser", fields: [reversedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  claims   EraPostingClaim[]
+  reversal EraPostingReversal?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([eraImportId, practiceId])
+  @@unique([eraImportId, practiceId, currency])
+  @@unique([id, practiceId])
+  @@unique([id, eraImportId, practiceId, currency])
+  @@index([practiceId, status, preparedAt])
+}
+
+// A completed reversal is recorded separately from the original posting.
+// Reversal financial rows are compensating entries linked to their originals;
+// original posted rows are retained for auditability.
+model EraPostingReversal {
+  id           String @id @default(cuid())
+  batchId      String @unique
+  practiceId   String
+  reversedById String
+
+  note      String   @db.Text
+  createdAt DateTime @default(now())
+
+  batch      EraPostingBatch @relation(fields: [batchId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  practice   Practice        @relation(fields: [practiceId], references: [id])
+  reversedBy User            @relation("EraPostingReversalActor", fields: [reversedById, practiceId], references: [id, practiceId], onDelete: Restrict)
+
+  reversalPayments    Payment[]           @relation("EraPostingReversalPayments")
+  reversalAllocations PaymentAllocation[] @relation("EraPostingReversalAllocations")
+  reversalAdjustments ChargeAdjustment[]  @relation("EraPostingReversalAdjustments")
+
+  @@unique([id, practiceId])
+  @@unique([batchId, practiceId])
+  @@index([practiceId, createdAt])
+}
+
+// One ERA claim has one patient-level insurance payment. Its payment can be
+// allocated across multiple charge-level posting items.
+model EraPostingClaim {
+  id               String  @id @default(cuid())
+  batchId          String
+  eraImportId      String
+  practiceId       String
+  eraClaimId       String  @unique
+  insuranceClaimId String?
+  patientId        String?
+  paymentId        String? @unique
+
+  paymentAmount               Decimal @default(0) @db.Decimal(12, 2)
+  patientResponsibilityAmount Decimal @default(0) @db.Decimal(12, 2)
+  currency                    String  @default("USD") @db.VarChar(3)
+
+  batch          EraPostingBatch @relation(fields: [batchId, eraImportId, practiceId, currency], references: [id, eraImportId, practiceId, currency], onDelete: Restrict)
+  eraClaim       EraClaim        @relation(fields: [eraClaimId, eraImportId, practiceId], references: [id, eraImportId, practiceId], onDelete: Restrict)
+  insuranceClaim InsuranceClaim? @relation(fields: [insuranceClaimId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  patient        Patient?        @relation(fields: [patientId, practiceId], references: [id, practiceId], onDelete: Restrict)
+  payment        Payment?        @relation(fields: [paymentId, practiceId, patientId, currency], references: [id, practiceId, patientId, currency], onDelete: Restrict)
+
+  items EraPostingItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([batchId, eraClaimId])
+  @@unique([id, practiceId])
+  @@unique([id, practiceId, patientId])
+  @@unique([eraClaimId, eraImportId, practiceId])
+  @@unique([paymentId, practiceId, patientId, currency])
+  @@index([insuranceClaimId])
+  @@index([patientId])
+}
+
+// One item represents the allocation to a matched charge. Multiple ERA service
+// lines for the same charge can be linked to the same item.
+model EraPostingItem {
+  id                  String  @id @default(cuid())
+  postingClaimId      String
+  practiceId          String
+  patientId           String
+  chargeId            String
+  currency            String  @default("USD") @db.VarChar(3)
+  paymentAllocationId String? @unique
+
+  chargeAmount          Decimal @default(0) @db.Decimal(12, 2)
+  insurancePayment      Decimal @default(0) @db.Decimal(12, 2)
+  patientResponsibility Decimal @default(0) @db.Decimal(12, 2)
+  contractualAdjustment Decimal @default(0) @db.Decimal(12, 2)
+
+  // Immutable snapshot of the adjustment codes, mapped treatments and amounts
+  // used when this batch was prepared.
+  adjustmentSnapshot Json?
+
+  postingClaim      EraPostingClaim    @relation(fields: [postingClaimId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  charge            Charge             @relation(fields: [chargeId, practiceId, patientId], references: [id, practiceId, patientId], onDelete: Restrict)
+  paymentAllocation PaymentAllocation? @relation(fields: [paymentAllocationId, practiceId, patientId, chargeId, currency], references: [id, practiceId, patientId, chargeId, currency], onDelete: Restrict)
+
+  eraServiceLines EraServiceLine[]
+  adjustments     ChargeAdjustment[] @relation("EraPostingItemAdjustments")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([postingClaimId, chargeId])
+  @@unique([id, practiceId, chargeId, patientId])
+  @@unique([id, chargeId, practiceId, patientId])
+  @@unique([paymentAllocationId, practiceId, patientId, chargeId, currency])
+  @@index([chargeId])
+}
+
+model EraAdjustmentMapping {
+  id         String @id @default(cuid())
+  practiceId String
+
+  groupCode   String
+  reasonCode  String
+  treatment   EraAdjustmentTreatment
+  description String                 @db.Text
+  active      Boolean                @default(true)
+
+  practice Practice @relation(fields: [practiceId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([practiceId, groupCode, reasonCode])
+  @@index([practiceId, active, treatment])
+}
